@@ -1,8 +1,9 @@
 # Eco-Sensing App 差旅（travel-records）上傳機制 — 開發參考
 
 > 目的：彙整 **App 端（Flutter 員工端）** 開發「差旅碳核算上傳」所需的 API 形狀，供實作對齊。
-> 權威出處：`Eco-Sensing_專案context文件_v28.md` §4.1（規格、[D2] 稽核流程與 preview 端點決議）、§5.1（`travel-records` 端點清單）、§8.1（App 掃描頁規格）；App 端收據確認對話框欄位：`docs/app/receipt_confirmation_fields_0915.md`；程式碼出處：`routers/travel_records.py`、`db/schema.sql`。
-> **2026-09-16 更正**：差旅端點已從原本集中式的 `routers/eco_records.py`（已刪除，該檔已改為 `routers/digital_usage_manual.py`，僅剩手動上傳用紙量端點）拆分為專屬的 `routers/travel_records.py`；本文件下方所有指向 `routers/eco_records.py` 的程式碼出處請一律改讀 `routers/travel_records.py`。未來 OCR／NER／preview 等差旅計算邏輯也會建在這個專屬 router（與對應的 `services/travel_estimate.py` 等）之下，不會再回到 eco_records。
+> 權威出處：`Eco-Sensing_專案context文件_v28.md` §4.1（規格、[D2] 稽核流程與 preview 端點決議）、§5.1（`travel-records` 端點清單）、§8.1（App 掃描頁規格）；App 端收據確認對話框欄位：`docs/eco_sensing_app/travel_records/receipt_confirmation_fields_0915.md`；程式碼出處：`modules/travel_records/router.py`（路由）、`modules/travel_records/schema.py`（Pydantic model）、`db/schema.sql`。
+> **2026-09-16 更正**：差旅端點已從原本集中式的 `routers/eco_records.py`（已刪除，該檔已改為 `modules\eco_sensing_app\digital_usage_manual\router.py`，僅剩手動上傳用紙量端點）拆分為專屬的 `modules/travel_records/router.py`；本文件下方所有指向 `routers/eco_records.py` 的程式碼出處請一律改讀 `modules/travel_records/router.py`。未來 OCR／NER／preview 等差旅計算邏輯也會建在這個專屬 router（與對應的 `modules/travel_records/travel_estimate.py` 等）之下，不會再回到 eco_records。
+> **2026-09-16 二次更正（整專案檔案結構重構）**：舊有的集中式 `routers/` 目錄已移除，全面改為 `modules/<模組>/{router.py, schema.py, service.py}` 三件式結構——**Pydantic model 不再放在 `router.py`，一律移到同模組的 `schema.py`**（`TravelRecordCreate` / `TravelRecordUpdate` 現位於 `modules/travel_records/schema.py`）；泛用 CRUD 層也從 `services/crud.py` 搬到 `shared/crud.py`。本文件下方所有「Pydantic model 見 `modules/travel_records/router.py`」「`services/crud.py`」的舊寫法請一併改讀 `modules/travel_records/schema.py`／`shared/crud.py`。
 > 認證機制細節（登入、雙 token、401 攔截器）不重述，見 `Eco-Sensing_App_驗證機制_開發參考.md`；本文件假設 App 已持有有效 `access_token`。
 
 ---
@@ -13,7 +14,7 @@
 
 > **App 拍照上傳 → 後端 OCR＋NER →（可選）`POST /api/travel-records/preview` 試算里程／碳排 → App 顯示稽核清單供員工人工確認／editable → 員工確認送出 → `POST /api/travel-records`（後端以最終值重算一次里程／碳排、不採信前端帶回值）→ 入庫**
 
-**⚠️ 現況實作提醒**：本次僅落地 `TravelRecordCreate` / `TravelRecordUpdate` 的**輸入欄位形狀**（見 §2），尚未實作：OCR／NER 管線、`POST /api/travel-records/preview` 試算端點、里程/碳排的後端自動計算、`entry_source` 三態標記寫入。目前建立紀錄後 `co2e_kg` 恆為 `null`（顯示「尚未計算」），`distance_km` 需由 App 端在確認畫面帶入（無論正常或 degraded），因後端尚未有自動覆寫邏輯。App 端開發可先依本文件欄位形狀對接，實際計算生效時機另行公告。
+**⚠️ 現況實作提醒**：`TravelRecordCreate` / `TravelRecordUpdate` 的**輸入欄位形狀**（見 §2）與 `POST /api/travel-records/preview` 路由（§5／§7.1）已落地，但**里程/碳排的實際計算邏輯（OCR／NER 管線、TDX／Maps 查詢）尚未串接**，preview 現況恆回 `degraded: true` ＋ 空值；`entry_source` 三態標記寫入亦未實作。目前建立紀錄後 `co2e_kg` 恆為 `null`（顯示「尚未計算」），`distance_km` 需由 App 端在確認畫面帶入（無論正常或 degraded），因後端尚未有自動覆寫邏輯。App 端開發可先依本文件欄位形狀對接，實際計算生效時機另行公告。
 
 ---
 
@@ -47,7 +48,7 @@
 | Method | 路徑 | 認證 | 用途 |
 | ------ | ---- | ---- | ---- |
 | `GET` | `/api/travel-records` | 不需 Bearer（現況程式碼未掛，見 §6 提醒） | 列表（分頁） |
-| `POST` | `/api/travel-records/preview` | 需 `Bearer` | **試算里程/碳排、不落庫**（§4.1 [D2](5)）——**尚未實作**，見 §0／§5 |
+| `POST` | `/api/travel-records/preview` | 需 `Bearer` | **試算里程/碳排、不落庫**（§4.1 [D2](5)）——路由已落地，計算為 stub（恆 `degraded: true`），見 §5 |
 | `POST` | `/api/travel-records` | **需 `Bearer`** | 建立一筆差旅紀錄，`employee_id` 由 token 解出並自動寫入 |
 | `GET` | `/api/travel-records/{record_id}` | 不需 Bearer | 取單筆 |
 | `PATCH` | `/api/travel-records/{record_id}` | **需 `Bearer`** | 修正既有紀錄（不改 `employee_id`） |
@@ -64,7 +65,7 @@ Authorization: Bearer <access_token>
 Content-Type: application/json
 ```
 
-### Request Body（對應 `TravelRecordCreate`，`routers/travel_records.py`）
+### Request Body（對應 `TravelRecordCreate`，`modules/travel_records/schema.py`）
 
 | 欄位 | 型別 | 必填 | 說明 |
 | ------ | ------ | ------ | ------ |
@@ -167,24 +168,25 @@ Content-Type: application/json
 
 ---
 
-## 5. `POST /api/travel-records/preview`（試算端點，§4.1 [D2](5) — 尚未實作）
+## 5. `POST /api/travel-records/preview`（試算端點，§4.1 [D2](5)）
 
-> 依 v28 §5.1／§4.1 定案應提供，**目前程式碼尚未有此路由**，此處先記錄目標形狀供實作對齊，App 端串接前請先確認後端是否已補上。
+> 路由已落地（`modules/travel_records/router.py`），對應 Pydantic model：`TravelRecordPreviewRequest` / `TravelRecordPreviewResponse`（`modules/travel_records/schema.py`）。**里程／碳排計算目前仍為 stub**（`modules/travel_records/travel_estimate.py`），恆回 `degraded: true` ＋ 空值，待 §7.3／§7.4（OCR／NER／TDX／Maps）完成後才會換成真實計算，App 端可先對接本端點的 I/O 契約。
 
 - 認證：需 `Bearer`（防匿名濫打 TDX／Maps 配額），但**不落庫、不碰 `employee_id`、不定 `entry_source`**。
-- Request：`origin`／`destination`／`transport_mode`／`travel_date`。
-- Response 200：`distance_km`／`co2e_kg`／`factor_id`（純回傳，App 僅用於確認畫面顯示）。
-- **degraded 降級**：TDX／Maps 查不到里程（地名無法解析／外部 API 中斷）時回 `HTTP 200` ＋ 空 `distance_km`/`co2e_kg` ＋ `"degraded": true` 旗標，**非 4xx/5xx**；App 收到 `degraded: true` 才開放里程欄手填（見 §1）。
-- preview 回傳值僅供顯示，**送出 `POST /api/travel-records` 時後端會重算**，不會採信 preview 帶回的值（防竄改）。
+- Request：`origin`／`destination`／`transport_mode`／`travel_date`（皆必填，缺任一 → `422`）。
+- Response 200：`distance_km`／`co2e_kg`／`factor_id`／`degraded`（純回傳，App 僅用於確認畫面顯示）。**現況因計算引擎未串接，恆為 `degraded: true` ＋ 三者皆 `null`**。
+- **degraded 降級**：TDX／Maps 查不到里程（地名無法解析／外部 API 中斷，或現況 stub 尚未實作）時回 `HTTP 200` ＋ 空 `distance_km`/`co2e_kg` ＋ `"degraded": true` 旗標，**非 4xx/5xx**；App 收到 `degraded: true` 才開放里程欄手填（見 §1）。
+- preview 回傳值僅供顯示，**送出 `POST /api/travel-records` 時後端會重算**，不會採信 preview 帶回的值（防竄改）——此重算邏輯本身亦待 §7.4 完成。
+- 測試：`tests/test_travel_records_preview.py`（401 缺 Bearer、200 degraded、422 缺必填欄位）。
 
 ---
 
 ## 6. 現況提醒（App 端整合前應留意）
 
-- **本次未落地項目**（見 §0）：OCR／NER 管線、`preview` 試算端點、里程/碳排後端自動計算、`entry_source` 寫入邏輯。App 端目前仍需自行完成里程換算並帶值於 `distance_km`；`co2e_kg` 恆回 `null`。
+- **本次未落地項目**（見 §0）：OCR／NER 管線、里程/碳排後端自動計算、`entry_source` 寫入邏輯（`preview` 路由本身已落地，見 §5／§7.1，但計算為 stub）。App 端目前仍需自行完成里程換算並帶值於 `distance_km`；`co2e_kg` 恆回 `null`。
 - **GET/DELETE 端點目前未掛 `get_current_employee`**，即不需 Bearer 也可呼叫，且 `GET /api/travel-records` 列表**不會依呼叫者過濾**，會回所有員工的紀錄；`DELETE` 亦無擁有者檢查，任何人可刪任意紀錄（v28 §5.1 已列為 P1 待補項目）。App 端「我的差旅紀錄」列表暫時需自行以回傳的 `employee_id` 過濾。
 - `status` 欄位**無資料庫 enum 約束、無狀態機**（`db/schema.sql` 僅 `text not null default 'pending'`），App 若要用它驅動 UI，需與後端另行約定允許值。
-- 完整欄位與型別以 `routers/travel_records.py` 的 `TravelRecordCreate` / `TravelRecordUpdate`（Pydantic model）為準，本文件為求可讀性做了摘要，異動時請重新核對程式碼。
+- 完整欄位與型別以 `modules/travel_records/schema.py` 的 `TravelRecordCreate` / `TravelRecordUpdate`（Pydantic model）為準，本文件為求可讀性做了摘要，異動時請重新核對程式碼。
 
 ---
 
@@ -198,12 +200,12 @@ Content-Type: application/json
 
 | # | 步驟 | 對應章節／檔案 | 狀態 |
 | --- | ------ | ------ | ------ |
-| 1.1 | 定義 `TravelRecordPreviewRequest`（`origin`／`destination`／`transport_mode`／`travel_date`）與 `TravelRecordPreviewResponse`（`distance_km`／`co2e_kg`／`factor_id`／`degraded`）兩個 Pydantic model | `routers/travel_records.py` | ⬜ |
-| 1.2 | 新增路由 `POST /api/travel-records/preview`，掛 `Depends(get_current_employee)`；僅驗證身分，**不**寫入 `employee_id`、不落庫 | `routers/travel_records.py` | ⬜ |
-| 1.3 | 里程／碳排計算暫以 stub 串接（回傳 `null` + `"degraded": true`），待 7.3／7.4（項目 3、4）完成後替換為真實計算，避免 preview 端點被計算引擎進度卡住 | 新增 `services/travel_estimate.py`（暫定） | ⬜ |
-| 1.4 | 實作 degraded 邏輯：TDX／Maps 查無結果時回 `HTTP 200` + 空值 + `degraded: true`，**不得**回 4xx/5xx（§5 定案） | 同上 | ⬜ |
-| 1.5 | 撰寫測試：401（缺 Bearer）、200 正常、200 degraded、422（缺必填欄位） | `tests/` | ⬜ |
-| 1.6 | 回填本文件 §5 的「尚未實作」註記與 §2 端點總覽 | 本文件 | ⬜ |
+| 1.1 | 定義 `TravelRecordPreviewRequest`（`origin`／`destination`／`transport_mode`／`travel_date`）與 `TravelRecordPreviewResponse`（`distance_km`／`co2e_kg`／`factor_id`／`degraded`）兩個 Pydantic model | `modules/travel_records/schema.py` | ✅ |
+| 1.2 | 新增路由 `POST /api/travel-records/preview`，掛 `Depends(get_current_employee)`；僅驗證身分，**不**寫入 `employee_id`、不落庫 | `modules/travel_records/router.py` | ✅ |
+| 1.3 | 里程／碳排計算暫以 stub 串接（回傳 `null` + `"degraded": true`），待 7.3／7.4（項目 3、4）完成後替換為真實計算，避免 preview 端點被計算引擎進度卡住 | `modules/travel_records/travel_estimate.py` | ✅ |
+| 1.4 | 實作 degraded 邏輯：TDX／Maps 查無結果時回 `HTTP 200` + 空值 + `degraded: true`，**不得**回 4xx/5xx（§5 定案） | 同上（stub 現況：一律 degraded，真實 TDX／Maps 查無結果分支待 7.4） | ✅ |
+| 1.5 | 撰寫測試：401（缺 Bearer）、200 degraded、422（缺必填欄位）；200 正常（非 degraded）待 7.4 真實計算落地後補測 | `tests/test_travel_records_preview.py` | ✅ |
+| 1.6 | 回填本文件 §5 的「尚未實作」註記與 §2 端點總覽 | 本文件 | ✅ |
 
 ### 7.2 App 上傳圖片／照片：初步回饋（確認 Request／Response 2xx／4xx／5xx）
 
@@ -232,14 +234,14 @@ Content-Type: application/json
 | # | 步驟 | 對應章節／檔案 | 狀態 |
 | --- | ------ | ------ | ------ |
 | 4.1 | 以 GPT-4o 對 OCR 文字做 NER，抽出 `origin`／`destination`／`travel_date`／`amount` 等結構化欄位 | 屬計算引擎範疇，細節不在本文件範圍 | ⬜ |
-| 4.2 | 串接 TDX／Google Maps 換算里程，並接回 7.1 的 `services/travel_estimate.py` stub，取代暫時的 degraded-only 回傳 | 同上 | ⬜ |
+| 4.2 | 串接 TDX／Google Maps 換算里程，並接回 7.1 的 `modules/travel_records/travel_estimate.py` stub，取代暫時的 degraded-only 回傳 | 同上 | ⬜ |
 
 ### 7.5 解決 `DELETE /api/travel-records/{record_id}` 不需 Bearer 的處理方式（對應 §6）
 
 | # | 步驟 | 對應章節／檔案 | 狀態 |
 | --- | ------ | ------ | ------ |
-| 5.1 | `delete_travel_record` 補上 `Depends(get_current_employee)`，比照 `update_travel_record` 的寫法 | `routers/travel_records.py:81-82` | ⬜ |
-| 5.2 | 加入擁有者檢查：刪除前先以 `get_record("travel_record", record_id)` 取出 `employee_id`，與 token 解出的 `employee_id` 不符則回 `403` | `routers/travel_records.py`／`services/crud.py` | ⬜ |
+| 5.1 | `delete_travel_record` 補上 `Depends(get_current_employee)`，比照 `update_travel_record` 的寫法 | `modules/travel_records/router.py:47-49` | ⬜ |
+| 5.2 | 加入擁有者檢查：刪除前先以 `get_record("travel_record", record_id)` 取出 `employee_id`，與 token 解出的 `employee_id` 不符則回 `403` | `modules/travel_records/router.py`／`shared/crud.py` | ⬜ |
 | 5.3 | 確認系統是否有「管理者可刪任意紀錄」的角色需求；目前 `employee` 表無角色欄位，若無則不處理，若有則需回頭核對 v28 §4.1 決議範圍 | 待與 context 文件核對，🚧 待決策 | ⬜ |
 | 5.4 | 一併檢視 `GET /api/travel-records`（list 不過濾）、`GET /api/travel-records/{record_id}` 是否同屬本次修補範圍，或維持現況列為獨立 P1 項目（見 §6） | 待決策，範疇可能超出本次「DELETE」子題 | 🚧 |
 | 5.5 | 更新錯誤情況表：新增 `401`（缺 Bearer，沿用既有形狀）、`403`（非擁有者） | 本文件 §3／新增 §7.5 對應小節 | ⬜ |

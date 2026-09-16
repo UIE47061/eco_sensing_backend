@@ -34,3 +34,18 @@ class TravelRecordUpdate(BaseModel):
     distance_km: float | None = None
     receipt_id: str | None = None
     status: str | None = None
+
+
+# §5／§7.1：試算端點輸入輸出,不落庫、不含 employee_id／entry_source。
+class TravelRecordPreviewRequest(BaseModel):
+    origin: str
+    destination: str
+    transport_mode: str
+    travel_date: date
+
+
+class TravelRecordPreviewResponse(BaseModel):
+    distance_km: float | None = None
+    co2e_kg: float | None = None
+    factor_id: str | None = None
+    degraded: bool = False

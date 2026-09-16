@@ -6,7 +6,13 @@ from pydantic import BaseModel
 
 from modules.eco_sensing_app.app_auth.service import get_current_employee
 from shared.crud import create_record, delete_record, get_record, list_records, update_record
-from modules.travel_records.schema import TravelRecordCreate, TravelRecordUpdate
+from modules.travel_records.schema import (
+    TravelRecordCreate,
+    TravelRecordPreviewRequest,
+    TravelRecordPreviewResponse,
+    TravelRecordUpdate,
+)
+from modules.travel_records.travel_estimate import estimate_travel
 
 router = APIRouter(prefix="/api", tags=["Travel Records"])
 
@@ -18,6 +24,14 @@ def dump_payload(payload: BaseModel) -> dict[str, Any]:
 @router.get("/travel-records")
 def list_travel_records(limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
     return list_records("travel_record", limit=limit, offset=offset)
+
+
+@router.post("/travel-records/preview")
+def preview_travel_record(
+    payload: TravelRecordPreviewRequest,
+    _: UUID = Depends(get_current_employee),
+) -> TravelRecordPreviewResponse:
+    return estimate_travel(payload)
 
 
 @router.post("/travel-records", status_code=201)
