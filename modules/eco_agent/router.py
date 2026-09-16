@@ -1,15 +1,12 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
 
 from db.pool import get_pool
-from services.agent_auth import (
-    AGENT_ACCESS_TOKEN_EXPIRE_SECONDS,
+from modules.eco_agent.auth import (
     AGENT_REFRESH_TOKEN_EXPIRE_DAYS,
-    BINDING_CODE_TTL_SECONDS,
     consume_binding_code,
     create_agent_access_token,
     create_device_binding,
@@ -24,97 +21,23 @@ from services.agent_auth import (
     touch_device_binding_last_seen,
     upsert_device,
 )
-from services.auth import get_current_employee
-from services.digital_usage import upsert_batch
+from modules.eco_sensing_app.app_auth.service import get_current_employee
+from modules.eco_agent.service import upsert_batch
+from modules.eco_agent.schema import (
+    AgentTokenRefreshRequest,
+    AgentTokenRefreshResponse,
+    BindingCodeRequest,
+    BindingCodeResponse,
+    BindingCodeTokenResponse,
+    BindRequest,
+    BindResponse,
+    DigitalUsageBatchRequest,
+    DigitalUsageBatchResponse,
+    RevokeResponse,
+    SensorConfigResponse,
+)
 
 router = APIRouter(prefix="/api/agent", tags=["Agent"])
-
-
-# ---- Pydantic models ----------------------------------------------------
-
-
-class BindingCodeRequest(BaseModel):
-    device_uuid: UUID
-
-
-class BindingCodeResponse(BaseModel):
-    code: str
-    device_secret: str
-    expires_at: datetime
-
-
-class BindRequest(BaseModel):
-    code: str
-
-
-class BindResponse(BaseModel):
-    status: Literal["consumed"] = "consumed"
-
-
-class BindingCodeTokenResponse(BaseModel):
-    status: Literal["pending", "consumed"]
-    access_token: str | None = None
-    refresh_token: str | None = None
-    token_type: str = "bearer"
-    expires_in: int | None = None
-    id_token: str | None = None
-
-
-class AgentTokenRefreshRequest(BaseModel):
-    refresh_token: str
-
-
-class AgentTokenRefreshResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
-
-
-class RevokeResponse(BaseModel):
-    revoked: bool
-
-
-class DigitalUsageEvent(BaseModel):
-    event_id: str
-    path_type: Literal["computer", "drive", "printer"]
-    usage_date: str
-    collected_at: datetime
-    # computer
-    pc_active_hours: float | None = None
-    pc_idle_hours: float | None = None
-    pc_avg_cpu_util: float | None = None
-    cpu_model: str | None = None
-    # drive
-    drive_usage_gb: float | None = None
-    drive_trash_gb: float | None = None
-    # printer
-    printer_page_counter: int | None = None
-    printer_serial: str | None = None
-
-
-class DigitalUsageBatchRequest(BaseModel):
-    id_token: str
-    events: list[DigitalUsageEvent]
-
-
-class DigitalUsageBatchResponse(BaseModel):
-    accepted: int
-
-
-class SensorConfigResponse(BaseModel):
-    version: str = "1"
-    bindingCodeTTL: int = Field(default=BINDING_CODE_TTL_SECONDS, examples=[300])
-    accessTokenTTL: int = Field(default=AGENT_ACCESS_TOKEN_EXPIRE_SECONDS, examples=[3600])
-    refreshTokenTTL: int = Field(
-        default=AGENT_REFRESH_TOKEN_EXPIRE_DAYS * 86400, examples=[7776000]
-    )
-    computerUsageRecordInterval: int = 60
-    driveQuotaInterval: int = 24 * 3600
-    checkInterval: int = 60
-    thresholdCount: int = 60
-    maxAge: int = 24 * 3600
-    printerPollInterval: int = 300
-    uploadBatchMax: int = 720
 
 
 # ---- Device binding chain (v26 §4.4.2) -----------------------------------

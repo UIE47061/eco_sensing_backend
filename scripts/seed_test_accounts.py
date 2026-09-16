@@ -12,7 +12,7 @@ clear them before going to production with:
 import sys
 
 from db.supabase import request_supabase
-from services.auth import hash_password
+from modules.eco_sensing_app.app_auth.service import hash_password
 from util.config import Env
 
 TEST_COMPANY_NAME = "QA Sandbox"

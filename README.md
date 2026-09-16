@@ -6,18 +6,34 @@ FastAPI backend project using routers.
 
 ```text
 app.py
-routers/
-  agent.py
-  digital_usage_manual.py
-  organizations.py
-  supabase_test.py
-  trash.py
-  travel_records.py
-services/
+modules/
+  eco_agent/                  # Eco-Agent (auto sensing)
+    auth.py
+    router.py
+    service.py
+  eco_sensing_app/
+    app_auth/                 # App login / token / session
+      router.py
+      service.py
+    digital_usage_manual/     # Digital usage (manual upload)
+      router.py
+  elevator/                   # placeholder, not yet wired into app.py
+  organizations/              # Company / Department / Employee
+    router.py
+    service.py
+  trash/                      # Waste recognition
+    router.py
+    service.py
+    trash_processing.py
+  travel_records/
+    router.py
+shared/                       # cross-module utilities
   crud.py
-  supabase_test.py
+  supabase_health.py
 util/
   config.py
+scripts/
+  seed_test_accounts.py
 db/
 ```
 

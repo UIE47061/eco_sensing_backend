@@ -1,9 +1,8 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
 
-from services.auth import (
+from modules.eco_sensing_app.app_auth.service import (
     create_access_token,
     create_app_session,
     find_active_session_by_refresh_token,
@@ -12,30 +11,14 @@ from services.auth import (
     touch_session_last_used,
     verify_password,
 )
+from modules.eco_sensing_app.app_auth.schema import (
+    LoginRequest,
+    LoginResponse,
+    TokenRefreshRequest,
+    TokenRefreshResponse,
+)
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
-
-
-class LoginRequest(BaseModel):
-    email: str = Field(..., examples=["alex@example.com"])
-    password: str = Field(..., examples=["test1234"])
-
-
-class TokenRefreshRequest(BaseModel):
-    refresh_token: str
-
-
-class LoginResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: str = "bearer"
-    expires_in: int
-
-
-class TokenRefreshResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in: int
 
 
 def _invalid_credentials() -> HTTPException:

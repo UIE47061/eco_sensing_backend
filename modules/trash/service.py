@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from db.supabase import request_supabase
-from services.trash_processing import process_trash_data
+from modules.trash.trash_processing import process_trash_data
 
 logger = logging.getLogger(__name__)
 

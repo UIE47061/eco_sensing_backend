@@ -5,8 +5,8 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from routers.trash import router
-from services.trash import DEMO_BIN_ID
+from modules.trash.router import router as trash_router
+from modules.trash.service import DEMO_BIN_ID
 
 SESSION_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
@@ -14,12 +14,12 @@ SESSION_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 class TrashTests(unittest.TestCase):
     def setUp(self):
         app = FastAPI()
-        app.include_router(router)
+        app.include_router(trash_router)
         self.client = TestClient(app)
         self.url = f'/trash/{SESSION_ID}/raw-data'
         self.payload = dict(raw_weight=-4771.5, image_url=None,
                             ai_raw_result={'plastic': 0.82}, sensor_data={'test': 123})
-        self.patcher = patch('services.trash.request_supabase')
+        self.patcher = patch('modules.trash.service.request_supabase')
         self.db = self.patcher.start()
         self.addCleanup(self.patcher.stop)
 
@@ -47,7 +47,7 @@ class TrashTests(unittest.TestCase):
 
     def test_processing_error_marks_failed(self):
         self.db.return_value = [{'id': SESSION_ID, 'status': 'uploading'}]
-        with patch('services.trash.process_trash_data', side_effect=RuntimeError('private detail')):
+        with patch('modules.trash.service.process_trash_data', side_effect=RuntimeError('private detail')):
             response = self.client.post(self.url, json=self.payload)
         self.assertEqual(response.status_code, 500)
         self.assertNotIn('private detail', response.text)

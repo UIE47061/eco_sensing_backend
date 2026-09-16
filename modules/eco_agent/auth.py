@@ -8,7 +8,7 @@ import jwt
 from fastapi import Header, HTTPException
 
 from db.supabase import request_supabase
-from services.auth import JWT_ALGORITHM, _jwt_secret
+from modules.eco_sensing_app.app_auth.service import JWT_ALGORITHM, _jwt_secret
 
 AGENT_ACCESS_TOKEN_EXPIRE_SECONDS = 60 * 60  # 1 小時,v26 §4.4.4,不可改
 AGENT_REFRESH_TOKEN_EXPIRE_DAYS = 90  # v26 §4.4.4 定案,到期需重新綁定,不輪換

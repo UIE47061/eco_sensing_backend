@@ -10,7 +10,13 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from db.pool import close_pool, create_pool
-from routers import agent, auth, digital_usage_manual, organizations, supabase_test, trash, travel_records
+from modules.organizations import router as organizations_router
+from modules.travel_records import router as travel_records_router
+from modules.trash import router as trash_router
+from modules.eco_agent import router as agent_router
+from modules.eco_sensing_app.app_auth import router as app_auth_router
+from modules.eco_sensing_app.digital_usage_manual import router as digital_usage_manual_router
+from shared import supabase_health
 from util.config import Env
 
 security = HTTPBasic()
@@ -112,13 +118,13 @@ def health_check() -> dict[str, object]:
     }
 
 
-app.include_router(supabase_test.router)
-app.include_router(auth.router)
-app.include_router(organizations.router)
-app.include_router(travel_records.router)
-app.include_router(digital_usage_manual.router)
-app.include_router(agent.router)
-app.include_router(trash.router)
+app.include_router(supabase_health.router)
+app.include_router(travel_records_router.router)
+app.include_router(trash_router.router)
+app.include_router(agent_router.router)
+app.include_router(app_auth_router.router)
+app.include_router(digital_usage_manual_router.router)
+app.include_router(organizations_router.router)
 
 
 if __name__ == "__main__":

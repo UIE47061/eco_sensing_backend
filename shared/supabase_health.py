@@ -1,6 +1,9 @@
 import requests
+from fastapi import APIRouter
 
 from util.config import Env
+
+router = APIRouter(prefix="/api/supabase", tags=["Supabase"])
 
 
 def test_supabase_connection() -> dict[str, object]:
@@ -42,3 +45,8 @@ def test_supabase_connection() -> dict[str, object]:
         if response.ok
         else "Supabase connection failed",
     }
+
+
+@router.get("/test")
+def test_supabase() -> dict[str, object]:
+    return test_supabase_connection()
