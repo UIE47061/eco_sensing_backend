@@ -182,18 +182,67 @@ def create_device_binding(employee_id: UUID, device_id: UUID) -> dict[str, Any]:
     return data[0]
 
 
-def consume_binding_code(binding_code_id: UUID, employee_id: UUID, device_binding_id: UUID) -> None:
+def claim_binding_code(binding_code_id: UUID, employee_id: UUID) -> bool:
+    """條件式核銷:僅當該碼仍 pending 且未過期時才改為 consumed,回傳是否搶到。
+
+    檢查與寫入在同一個 PATCH 內由 DB 判定(WHERE status='pending' AND expires_at>now),
+    兩個 ② 同時送達時只有一個會拿到非空的回傳列,另一個即視為重放而拒絕(v26 §4.4.2 步驟5
+    「同碼不可重複使用」)。device_binding_id 於建立綁定後才由 link_binding_code 回填。
+    """
+    now = datetime.now(timezone.utc)
+    data = request_supabase(
+        "PATCH",
+        "binding_code",
+        params={
+            "id": f"eq.{binding_code_id}",
+            "status": "eq.pending",
+            "expires_at": f"gt.{now.isoformat()}",
+        },
+        json={
+            "status": "consumed",
+            "employee_id": str(employee_id),
+            "consumed_at": now.isoformat(),
+        },
+        prefer="return=representation",
+    )
+    return bool(data)
+
+
+def release_binding_code_claim(binding_code_id: UUID) -> None:
+    """claim 之後建立 device_binding 失敗時的補償:把尚未回填 binding 的碼退回 pending,
+    讓員工可在效期內重掃同一碼,而不是留下一個 consumed 卻永遠領不到 token 的碼。"""
+    request_supabase(
+        "PATCH",
+        "binding_code",
+        params={
+            "id": f"eq.{binding_code_id}",
+            "status": "eq.consumed",
+            "device_binding_id": "is.null",
+        },
+        json={"status": "pending", "employee_id": None, "consumed_at": None},
+    )
+
+
+def link_binding_code(binding_code_id: UUID, device_binding_id: UUID) -> None:
     request_supabase(
         "PATCH",
         "binding_code",
         params={"id": f"eq.{binding_code_id}"},
-        json={
-            "status": "consumed",
-            "employee_id": str(employee_id),
-            "device_binding_id": str(device_binding_id),
-            "consumed_at": datetime.now(timezone.utc).isoformat(),
-        },
+        json={"device_binding_id": str(device_binding_id)},
     )
+
+
+def revoke_active_device_bindings_for_device(device_id: UUID) -> int:
+    """重綁前撤銷該裝置所有仍 active 的綁定,維持「一台裝置至多一筆 active 綁定」
+    (DB 端另有 partial unique index 兜底,見 migration 0005)。回傳撤銷筆數。"""
+    data = request_supabase(
+        "PATCH",
+        "device_binding",
+        params={"device_id": f"eq.{device_id}", "status": "eq.active"},
+        json={"status": "revoked", "revoked_at": datetime.now(timezone.utc).isoformat()},
+        prefer="return=representation",
+    )
+    return len(data or [])
 
 
 def find_device_binding_by_id(device_binding_id: UUID) -> dict[str, Any] | None:

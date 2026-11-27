@@ -189,6 +189,8 @@ create index if not exists idx_department_company_id on public.department(compan
 create index if not exists idx_employee_department_id on public.employee(department_id);
 create index if not exists idx_device_binding_employee_id on public.device_binding(employee_id);
 create index if not exists idx_device_binding_device_id on public.device_binding(device_id);
+create unique index if not exists uq_device_binding_active_device on public.device_binding (device_id)
+  where status = 'active';
 create index if not exists idx_binding_code_device_id on public.binding_code(device_id);
 create index if not exists idx_binding_code_employee_id on public.binding_code(employee_id);
 create index if not exists idx_binding_code_device_binding_id on public.binding_code(device_binding_id);

@@ -8,7 +8,7 @@
 
 | # | 項目 | 後端事項 | Eco-Agent 事項（對應現有 mock） | 狀態 |
 |---|------|---------|--------------------------------|------|
-| 0 | DB schema | migration `0004_agent_binding_secret_and_printer_fallback.sql`：`binding_code.device_secret_hash`、`digital_usage.printer_identity_unknown`＋對應 partial unique index | 無 | ✅ 已完成（程式碼），⬜ 待實際套用到 Supabase 執行個體 |
+| 0 | DB schema | migration `0004_agent_binding_secret_and_printer_fallback.sql`：`binding_code.device_secret_hash`、`digital_usage.printer_identity_unknown`＋對應 partial unique index；migration `0005_device_binding_single_active.sql`：收斂既有重複 active 綁定＋`uq_device_binding_active_device`（一台裝置至多一筆 active） | 無 | ✅ 已完成（程式碼），⬜ 待實際套用到 Supabase 執行個體（0004、0005） |
 | 1 | 集中配置 | `GET /api/agent/sensor_config`，回傳 11 參數＋`version`（寫死常數，不建表，P2 才做真正的 policy 表） | 替換 `internal/config` mock：開機呼叫此端點，解析回應覆蓋本機預設值 | ✅ 後端已實作 |
 | 2 | 索取綁定碼（①） | `POST /api/agent/binding-code`：body `{device_uuid}`，回 `{code, device_secret, expires_at}`；以 `device_uuid` 作為 `device.id` 直接 upsert（不新增欄位） | 替換 `internal/enroll` mock：呼叫①並帶上已持久化的 `device_uuid`（`Enroller.DeviceUUID()` 已實作），收下 `code`／`device_secret`／`expires_at` | ✅ 後端已實作，⬜ Agent 端待接 |
 | 3 | App 掃碼核銷（②） | `POST /api/agent/bind`（App 呼叫，非 Agent；`Authorization: Bearer <App access token>`，body **僅** `{code}`，不接受 `employee_id`） | 無（Agent 只需把 `code` 編入 QR 顯示，後續動作在③） | ✅ 後端已實作（App 端串接不在本次範圍） |

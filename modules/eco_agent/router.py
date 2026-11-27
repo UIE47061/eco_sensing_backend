@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from db.pool import get_pool
 from modules.eco_agent.auth import (
     AGENT_REFRESH_TOKEN_EXPIRE_DAYS,
-    consume_binding_code,
+    claim_binding_code,
     create_agent_access_token,
     create_device_binding,
     create_or_refresh_binding_code,
@@ -16,7 +16,10 @@ from modules.eco_agent.auth import (
     find_device_binding_by_id_token,
     get_current_device_binding,
     hash_device_secret,
+    link_binding_code,
     mint_tokens_for_binding_code,
+    release_binding_code_claim,
+    revoke_active_device_bindings_for_device,
     revoke_device_binding,
     touch_device_binding_last_seen,
     upsert_device,
@@ -73,8 +76,20 @@ def bind_device(
     if _parse_timestamptz(binding_code["expires_at"]) <= datetime.now(timezone.utc):
         raise _binding_not_found()
 
-    device_binding = create_device_binding(employee_id, UUID(binding_code["device_id"]))
-    consume_binding_code(UUID(binding_code["id"]), employee_id, UUID(device_binding["id"]))
+    binding_code_id = UUID(binding_code["id"])
+    device_id = UUID(binding_code["device_id"])
+
+    # 先搶條件式核銷,再建綁定:並發的第二個 ② 在此即被擋下,不會多建 device_binding。
+    if not claim_binding_code(binding_code_id, employee_id):
+        raise _binding_not_found()
+
+    try:
+        revoke_active_device_bindings_for_device(device_id)
+        device_binding = create_device_binding(employee_id, device_id)
+    except Exception:
+        release_binding_code_claim(binding_code_id)
+        raise
+    link_binding_code(binding_code_id, UUID(device_binding["id"]))
 
     return BindResponse()
 
@@ -92,7 +107,8 @@ def get_binding_code_token(
     if binding_code.get("device_secret_hash") != hash_device_secret(x_device_secret):
         raise HTTPException(status_code=401, detail="Invalid device secret")
 
-    if binding_code["status"] == "pending":
+    # consumed 但尚未回填 device_binding_id = ② 仍在建立綁定中,對 Agent 而言等同未完成。
+    if binding_code["status"] == "pending" or not binding_code.get("device_binding_id"):
         return BindingCodeTokenResponse(status="pending")
 
     access_token, refresh_token, expires_in, id_token = mint_tokens_for_binding_code(binding_code)
