@@ -52,6 +52,15 @@ class RevokeResponse(BaseModel):
     revoked: bool
 
 
+class DeviceBindingSummary(BaseModel):
+    id: UUID
+    device_id: UUID
+    status: str
+    bound_at: datetime
+    last_seen: datetime | None = None
+    revoked_at: datetime | None = None
+
+
 class DigitalUsageEvent(BaseModel):
     event_id: str
     path_type: Literal["computer", "drive", "printer"]

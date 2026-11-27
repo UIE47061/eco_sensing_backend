@@ -64,6 +64,10 @@ class FakeSupabase:
         now = datetime.now(timezone.utc).isoformat()
         if method == 'GET':
             found = [dict(r) for r in rows if self._matches(r, params)]
+            select = (params or {}).get('select', '*')
+            if select != '*':
+                columns = select.split(',')
+                found = [{c: r.get(c) for c in columns} for r in found]
             limit = (params or {}).get('limit')
             return found[: int(limit)] if limit else found
         if method == 'POST':
@@ -331,18 +335,97 @@ class AgentBindingTests(unittest.TestCase):
         bad = self.client.post('/api/agent/token/refresh', json={'refresh_token': 'bad'})
         self.assertEqual(bad.status_code, 401)
 
-    def test_revoke_blocks_upload_and_refresh(self):
-        _, tokens = self._full_bind()
-        binding_id = self.db.rows('device_binding')[0]['id']
+    def _revoke(self, binding_id):
+        return self.client.post(f'/api/agent/device-bindings/{binding_id}/revoke',
+                                headers={'Authorization': 'Bearer app-token'})
 
-        resp = self.client.post(f'/api/agent/device-bindings/{binding_id}/revoke')
-        self.assertEqual(resp.json(), {'revoked': True})
-        again = self.client.post(f'/api/agent/device-bindings/{binding_id}/revoke')
-        self.assertEqual(again.json(), {'revoked': False})
-
+    def _assert_tokens_dead(self, tokens):
         self.assertEqual(self._upload(tokens).status_code, 403)
         refresh = self.client.post('/api/agent/token/refresh', json={'refresh_token': tokens['refresh_token']})
         self.assertEqual(refresh.status_code, 401)
+
+    def test_owner_revoke_blocks_upload_and_refresh(self):
+        _, tokens = self._full_bind()
+        binding_id = self.db.rows('device_binding')[0]['id']
+
+        resp = self._revoke(binding_id)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {'revoked': True})
+        self.assertEqual(self._revoke(binding_id).json(), {'revoked': False})
+        self._assert_tokens_dead(tokens)
+
+    def test_revoke_other_employees_binding_is_not_found(self):
+        """⑤ 現階段僅限本人（第 5 點）：他人的綁定回 404，且綁定維持 active。"""
+        _, tokens = self._full_bind()
+        binding_id = self.db.rows('device_binding')[0]['id']
+        self.employee_id = OTHER_EMPLOYEE_ID
+
+        self.assertEqual(self._revoke(binding_id).status_code, 404)
+        self.assertEqual(self._revoke(uuid.uuid4()).status_code, 404)
+        self.assertEqual(self.db.rows('device_binding')[0]['status'], 'active')
+        self.assertEqual(self._upload(tokens).status_code, 200)
+
+    def test_revoke_requires_app_bearer(self):
+        self._full_bind()
+        binding_id = self.db.rows('device_binding')[0]['id']
+        self.app.dependency_overrides.pop(get_current_employee)
+
+        resp = self.client.post(f'/api/agent/device-bindings/{binding_id}/revoke')
+
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(self.db.rows('device_binding')[0]['status'], 'active')
+
+    def test_list_device_bindings_returns_own_without_credentials(self):
+        self._full_bind()
+        self._full_bind()  # 重綁同一台：舊的 revoked、新的 active
+        self.employee_id = OTHER_EMPLOYEE_ID
+        self._full_bind(device_uuid='99999999-2222-4333-8444-555555555555')
+        self.employee_id = EMPLOYEE_ID
+
+        resp = self.client.get('/api/agent/device-bindings', headers={'Authorization': 'Bearer app-token'})
+
+        self.assertEqual(resp.status_code, 200)
+        items = resp.json()
+        self.assertEqual(sorted(i['status'] for i in items), ['active', 'revoked'])
+        self.assertTrue(all(i['device_id'] == DEVICE_UUID for i in items))
+        for item in items:
+            self.assertEqual(set(item), {'id', 'device_id', 'status', 'bound_at', 'last_seen', 'revoked_at'})
+
+    # ---- 員工端解綁（第 4 點）------------------------------------------------
+
+    def test_unbind_revokes_the_calling_device_only(self):
+        _, other_tokens = self._full_bind(device_uuid='99999999-2222-4333-8444-555555555555')
+        _, tokens = self._full_bind()
+
+        resp = self.client.post('/api/agent/unbind', headers={'Authorization': f"Bearer {tokens['access_token']}"})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {'revoked': True})
+        self._assert_tokens_dead(tokens)
+        self.assertEqual(self._upload(other_tokens).status_code, 200)
+
+    def test_unbind_after_revoke_returns_403(self):
+        _, tokens = self._full_bind()
+        headers = {'Authorization': f"Bearer {tokens['access_token']}"}
+        self.client.post('/api/agent/unbind', headers=headers)
+
+        self.assertEqual(self.client.post('/api/agent/unbind', headers=headers).status_code, 403)
+
+    def test_unbind_rejects_app_token_and_missing_bearer(self):
+        self._full_bind()
+        self.assertEqual(self.client.post('/api/agent/unbind').status_code, 401)
+        app_like = self.client.post('/api/agent/unbind', headers={'Authorization': 'Bearer app-token'})
+        self.assertEqual(app_like.status_code, 401)
+        self.assertEqual(self.db.rows('device_binding')[0]['status'], 'active')
+
+    def test_unbound_device_can_bind_again(self):
+        _, tokens = self._full_bind()
+        self.client.post('/api/agent/unbind', headers={'Authorization': f"Bearer {tokens['access_token']}"})
+
+        _, new_tokens = self._full_bind()
+
+        self.assertEqual(self._upload(new_tokens).status_code, 200)
+        self.assertEqual(len(self.db.rows('device_binding', device_id=DEVICE_UUID, status='active')), 1)
 
     def test_upload_requires_matching_id_token_and_bearer(self):
         _, tokens = self._full_bind()

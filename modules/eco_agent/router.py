@@ -13,10 +13,12 @@ from modules.eco_agent.auth import (
     create_or_refresh_binding_code,
     find_active_device_binding_by_refresh_token,
     find_binding_code,
+    find_device_binding_by_id,
     find_device_binding_by_id_token,
     get_current_device_binding,
     hash_device_secret,
     link_binding_code,
+    list_device_bindings_for_employee,
     mint_tokens_for_binding_code,
     release_binding_code_claim,
     revoke_active_device_bindings_for_device,
@@ -34,6 +36,7 @@ from modules.eco_agent.schema import (
     BindingCodeTokenResponse,
     BindRequest,
     BindResponse,
+    DeviceBindingSummary,
     DigitalUsageBatchRequest,
     DigitalUsageBatchResponse,
     RevokeResponse,
@@ -135,13 +138,38 @@ def refresh_agent_token(payload: AgentTokenRefreshRequest) -> AgentTokenRefreshR
     return AgentTokenRefreshResponse(access_token=access_token, expires_in=expires_in)
 
 
-@router.post("/device-bindings/{device_binding_id}/revoke", response_model=RevokeResponse)
-def revoke_device(device_binding_id: UUID) -> RevokeResponse:
-    """解除裝置綁定(離職／裝置遺失/主動解綁)。呼叫者與認證未決議,比照
-    organizations.py 的 revoke-sessions(見 docs/Eco-Sensing_驗證機制_端點關係表.md §4.2)。
+@router.post("/unbind", response_model=RevokeResponse)
+def unbind_current_device(
+    device_binding: dict[str, Any] = Depends(get_current_device_binding),
+) -> RevokeResponse:
+    """員工端於 Agent 點「解除綁定」(v33 §4.4.2 Session 與登出):Agent 清本機憑證前呼叫,
+    通知後端標記解綁。綁定由 Agent Access Token 解出,body 不帶任何 id;已撤銷者由
+    get_current_device_binding 回 403,Agent 依既有語意清憑證即可。
     """
-    revoked = revoke_device_binding(device_binding_id)
-    return RevokeResponse(revoked=revoked)
+    return RevokeResponse(revoked=revoke_device_binding(UUID(device_binding["id"])))
+
+
+@router.get("/device-bindings", response_model=list[DeviceBindingSummary])
+def list_my_device_bindings(
+    employee_id: UUID = Depends(get_current_employee),
+) -> list[DeviceBindingSummary]:
+    """App 列出本人綁定過的裝置(含已撤銷),供選擇要遠端解綁哪一台。"""
+    return [DeviceBindingSummary(**row) for row in list_device_bindings_for_employee(employee_id)]
+
+
+@router.post("/device-bindings/{device_binding_id}/revoke", response_model=RevokeResponse)
+def revoke_device(
+    device_binding_id: UUID,
+    employee_id: UUID = Depends(get_current_employee),
+) -> RevokeResponse:
+    """App 端遠端解綁(裝置遺失、換機但舊機已不可用)。現階段**僅限本人**:非本人的綁定
+    一律回 404(不洩漏該 id 是否存在)。企業端/IT 撤銷他人裝置待企業端認證機制定案後補上
+    (docs/eco_sensing_app/auth/Eco-Sensing_驗證機制_端點關係表.md §4.1、§4.2)。
+    """
+    device_binding = find_device_binding_by_id(device_binding_id)
+    if device_binding is None or device_binding.get("employee_id") != str(employee_id):
+        raise HTTPException(status_code=404, detail="Device binding not found")
+    return RevokeResponse(revoked=revoke_device_binding(device_binding_id))
 
 
 # ---- Centralized config (v26 §4.4.4, minimal P1 slice) -------------------

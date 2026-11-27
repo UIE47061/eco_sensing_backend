@@ -286,6 +286,22 @@ def touch_device_binding_last_seen(device_binding_id: UUID) -> None:
     )
 
 
+DEVICE_BINDING_PUBLIC_COLUMNS = "id,device_id,status,bound_at,last_seen,revoked_at"
+
+
+def list_device_bindings_for_employee(employee_id: UUID) -> list[dict[str, Any]]:
+    """員工本人的綁定清單。只取公開欄位——id_token／refresh_token_hash 屬憑證,不得外流。"""
+    return request_supabase(
+        "GET",
+        "device_binding",
+        params={
+            "select": DEVICE_BINDING_PUBLIC_COLUMNS,
+            "employee_id": f"eq.{employee_id}",
+            "order": "bound_at.desc",
+        },
+    ) or []
+
+
 def revoke_device_binding(device_binding_id: UUID) -> bool:
     data = request_supabase(
         "PATCH",
