@@ -5,7 +5,6 @@ python-multipart
 supabase
 pillow
 requests
-google-generativeai
 pyjwt
 bcrypt
 asyncpg
